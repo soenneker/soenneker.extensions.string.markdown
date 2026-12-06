@@ -9,7 +9,7 @@ namespace Soenneker.Extensions.String.Markdown;
 /// <summary>
 /// A collection of helpful markdown string extension methods
 /// </summary>
-public static class MarkdownStringExtension
+public static partial class MarkdownStringExtension
 {
     private static readonly MarkdownPipeline _pipeline = new MarkdownPipelineBuilder()
                                                          .UseAdvancedExtensions()

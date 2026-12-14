@@ -12,8 +12,8 @@ public static partial class MarkdownStringExtension
 {
     private static readonly MarkdownPipeline ImagePipeline = new MarkdownPipelineBuilder().UseAdvancedExtensions().UsePreciseSourceLocation().Build();
     private static readonly Regex Tags = new("<!--.*?-->|<(?:img|source)\\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
-    private static readonly Regex Attributes = new("(?<name>[\\w:-]+)\\s*=\\s*(?:\"(?<url>[^\"]*)\"|'(?<url>[^']*)'|(?<url>[^\\s>]+))", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
-    private static readonly Regex Candidates = new("(?:^|,)\\s*(?<url>[^\\s,]+)(?:\\s+[^,]+)?", RegexOptions.None, TimeSpan.FromSeconds(1));
+    private static readonly Regex Attributes = new("(?:[\\w:-]+)\\s*=\\s*(?:\"(?:[^\"]*)\"|'(?:[^']*)'|(?:[^\\s>]+))", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+    private static readonly Regex Candidates = new("(?:^|,)\\s*(?:[^\\s,]+)(?:\\s+[^,]+)?", RegexOptions.None, TimeSpan.FromSeconds(1));
 
     /// <summary>Resolves image URL replacement chains, guarding self mappings and cycles.</summary>
     public static string ResolveMarkdownImageUrl(this string url, IReadOnlyDictionary<string, string> replacements)
@@ -115,36 +115,58 @@ public static partial class MarkdownStringExtension
             if (node is not (HtmlBlock or HtmlInline))
                 continue;
 
-            string html = content.Substring(node.Span.Start, node.Span.Length);
-            foreach (Match tag in Tags.Matches(html))
+            ReadOnlySpan<char> html = content.AsSpan(node.Span.Start, node.Span.Length);
+            foreach (ValueMatch tag in Tags.EnumerateMatches(html))
             {
-                if (tag.ValueSpan.StartsWith("<!--", StringComparison.Ordinal))
+                ReadOnlySpan<char> text = html.Slice(tag.Index, tag.Length);
+                if (text.StartsWith("<!--", StringComparison.Ordinal))
                     continue;
-                if (tag.ValueSpan.StartsWith("<source", StringComparison.OrdinalIgnoreCase) &&
-                    html.LastIndexOf("<picture", tag.Index, StringComparison.OrdinalIgnoreCase) <=
-                    html.LastIndexOf("</picture", tag.Index, StringComparison.OrdinalIgnoreCase))
+                if (text.StartsWith("<source", StringComparison.OrdinalIgnoreCase) &&
+                    html[..tag.Index].LastIndexOf("<picture", StringComparison.OrdinalIgnoreCase) <=
+                    html[..tag.Index].LastIndexOf("</picture", StringComparison.OrdinalIgnoreCase))
                     continue;
-                foreach (Match attribute in Attributes.Matches(tag.Value))
+
+                foreach (ValueMatch attribute in Attributes.EnumerateMatches(text))
                 {
-                    Group value = attribute.Groups["url"];
-                    int start = node.Span.Start + tag.Index + value.Index;
-                    if (attribute.Groups["name"].ValueSpan.Equals("srcset", StringComparison.OrdinalIgnoreCase))
+                    ReadOnlySpan<char> pair = text.Slice(attribute.Index, attribute.Length);
+                    int equals = pair.IndexOf('=');
+                    ReadOnlySpan<char> name = pair[..equals].TrimEnd();
+                    ReadOnlySpan<char> value = pair[(equals + 1)..].TrimStart();
+                    int start = node.Span.Start + tag.Index + attribute.Index + pair.Length - value.Length;
+                    if (value.Length >= 2 && value[0] is '"' or '\'' && value[^1] == value[0])
                     {
-                        foreach (Match candidate in Candidates.Matches(value.Value))
+                        start++;
+                        value = value[1..^1];
+                    }
+
+                    if (name.Equals("srcset", StringComparison.OrdinalIgnoreCase))
+                    {
+                        foreach (ValueMatch candidate in Candidates.EnumerateMatches(value))
                         {
-                            Group url = candidate.Groups["url"];
-                            result.Add(new MarkdownImageReference(start + url.Index, url.Length, WebUtility.HtmlDecode(url.Value), true));
+                            ReadOnlySpan<char> part = value.Slice(candidate.Index, candidate.Length);
+                            ReadOnlySpan<char> url = part.TrimStart(',').TrimStart();
+                            int offset = candidate.Index + part.Length - url.Length;
+                            int length = 0;
+                            while (length < url.Length && !char.IsWhiteSpace(url[length]))
+                                length++;
+                            result.Add(new MarkdownImageReference(start + offset, length, WebUtility.HtmlDecode(url[..length].ToString()), true));
                         }
                     }
-                    else if (attribute.Groups["name"].ValueSpan.Equals("src", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(value.Value))
-                        result.Add(new MarkdownImageReference(start, value.Length, WebUtility.HtmlDecode(value.Value), true));
+                    else if (name.Equals("src", StringComparison.OrdinalIgnoreCase) && !value.IsWhiteSpace())
+                        result.Add(new MarkdownImageReference(start, value.Length, WebUtility.HtmlDecode(value.ToString()), true));
                 }
             }
         }
-        if (result.Count > 1)
+
+        // In-order, non-repeated source spans need no deduplication.
+        for (int i = 1; i < result.Count; i++)
         {
+            if (result[i].Start > result[i - 1].Start)
+                continue;
+
             var seen = new HashSet<int>(result.Count);
             result.RemoveAll(reference => !seen.Add(reference.Start));
+            break;
         }
 
         return result;

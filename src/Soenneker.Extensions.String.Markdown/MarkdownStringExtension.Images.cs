@@ -29,8 +29,11 @@ public static partial class MarkdownStringExtension
         if (replacement == url || !replacements.TryGetValue(replacement, out string? following) || following == replacement)
             return replacement;
 
-        var visited = new HashSet<string>(4, StringComparer.Ordinal) { url, next, replacement };
-        url = following;
+        if (following == url || following == next || !replacements.TryGetValue(following, out string? fourth) || fourth == following)
+            return following;
+
+        var visited = new HashSet<string>(4, StringComparer.Ordinal) { url, next, replacement, following };
+        url = fourth;
         while (visited.Add(url) && replacements.TryGetValue(url, out replacement) && replacement != url)
             url = replacement;
 
@@ -42,10 +45,16 @@ public static partial class MarkdownStringExtension
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(replacements);
-        if (replacements.Count == 0 || content.AsSpan().IndexOfAny('!', '<') < 0)
+        if (replacements.Count == 0)
             return content;
 
-        List<MarkdownImageReference> references = ParseImageReferences(content);
+        int first = content.AsSpan().IndexOfAny('!', '<');
+        if (first < 0)
+            return content;
+
+        List<MarkdownImageReference>? references = ParseImageReferences(content, first);
+        if (references is null)
+            return content;
         if (references.Count > 1)
             references.Sort(static (left, right) => left.Start.CompareTo(right.Start));
 
@@ -92,13 +101,40 @@ public static partial class MarkdownStringExtension
     public static List<MarkdownImageReference> GetMarkdownImageReferences(this string content)
     {
         ArgumentNullException.ThrowIfNull(content);
-        return content.AsSpan().IndexOfAny('!', '<') < 0 ? [] : ParseImageReferences(content);
+        int first = content.AsSpan().IndexOfAny('!', '<');
+        return first < 0 ? [] : ParseImageReferences(content, first) ?? [];
     }
 
-    private static List<MarkdownImageReference> ParseImageReferences(string content)
+    private static List<MarkdownImageReference>? ParseImageReferences(string content, int first)
     {
+        ReadOnlySpan<char> tail = content.AsSpan(first);
+        bool hasMarkdown = tail.Contains("![", StringComparison.Ordinal);
+        bool hasHtml = tail.Contains('<');
+        if (!hasMarkdown && !hasHtml)
+            return null;
+
         MarkdownDocument document = Markdig.Markdown.Parse(content, ImagePipeline);
         var result = new List<MarkdownImageReference>();
+        if (hasMarkdown)
+            AddMarkdownImages(document, content, result);
+        if (hasHtml)
+            AddHtmlImages(document, content, result);
+
+        for (int i = 1; i < result.Count; i++)
+        {
+            if (result[i].Start > result[i - 1].Start)
+                continue;
+
+            var seen = new HashSet<int>(result.Count);
+            result.RemoveAll(reference => !seen.Add(reference.Start));
+            break;
+        }
+
+        return result;
+    }
+
+    private static void AddMarkdownImages(MarkdownDocument document, string content, List<MarkdownImageReference> result)
+    {
         foreach (LinkInline link in document.Descendants<LinkInline>())
         {
             if (!link.IsImage || string.IsNullOrWhiteSpace(link.Url))
@@ -113,6 +149,10 @@ public static partial class MarkdownStringExtension
             if (span.Start >= 0 && span.End >= span.Start)
                 result.Add(new MarkdownImageReference(span.Start, span.Length, link.Url!, false));
         }
+    }
+
+    private static void AddHtmlImages(MarkdownDocument document, string content, List<MarkdownImageReference> result)
+    {
         foreach (MarkdownObject node in document.Descendants())
         {
             if (node is not (HtmlBlock or HtmlInline))
@@ -162,16 +202,5 @@ public static partial class MarkdownStringExtension
         }
 
         // In-order, non-repeated source spans need no deduplication.
-        for (int i = 1; i < result.Count; i++)
-        {
-            if (result[i].Start > result[i - 1].Start)
-                continue;
-
-            var seen = new HashSet<int>(result.Count);
-            result.RemoveAll(reference => !seen.Add(reference.Start));
-            break;
-        }
-
-        return result;
     }
 }

@@ -39,4 +39,21 @@ public sealed class MarkdownImageReferenceTests
         var replacements = new Dictionary<string, string> { ["a"] = "b", ["b"] = "c", ["c"] = "d", ["d"] = "b" };
         await Assert.That("a".ResolveMarkdownImageUrl(replacements)).IsEqualTo("b");
     }
+
+    [Test]
+    public async System.Threading.Tasks.Task Punctuation_and_single_image_syntaxes_keep_original_offsets()
+    {
+        var map = new Dictionary<string, string> { ["a"] = "b", ["b"] = "c", ["c"] = "d" };
+        const string plain = "Hello! No images!";
+        await Assert.That(plain.ReplaceMarkdownImageUrls(map)).IsEqualTo(plain);
+        await Assert.That(plain.GetMarkdownImageReferences().Count).IsEqualTo(0);
+        await Assert.That("Wow! ![item](a)".ReplaceMarkdownImageUrls(map)).IsEqualTo("Wow! ![item](d)");
+        await Assert.That("<IMG src='a'>".ReplaceMarkdownImageUrls(map)).IsEqualTo("<IMG src='d'>");
+
+        map["c"] = "b";
+        await Assert.That("a".ResolveMarkdownImageUrl(map)).IsEqualTo("b");
+        map["c"] = "d";
+        map["d"] = "a";
+        await Assert.That("a".ResolveMarkdownImageUrl(map)).IsEqualTo("a");
+    }
 }

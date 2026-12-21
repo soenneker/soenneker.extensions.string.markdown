@@ -26,8 +26,11 @@ public static partial class MarkdownStringExtension
         if (!replacements.TryGetValue(next, out string? replacement) || replacement == next)
             return next;
 
-        var visited = new HashSet<string>(StringComparer.Ordinal) { url, next };
-        url = replacement;
+        if (replacement == url || !replacements.TryGetValue(replacement, out string? following) || following == replacement)
+            return replacement;
+
+        var visited = new HashSet<string>(4, StringComparer.Ordinal) { url, next, replacement };
+        url = following;
         while (visited.Add(url) && replacements.TryGetValue(url, out replacement) && replacement != url)
             url = replacement;
 

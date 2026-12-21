@@ -32,4 +32,11 @@ public sealed class MarkdownImageReferenceTests
         await Assert.That("a".ResolveMarkdownImageUrl(replacements)).IsEqualTo("a");
         await Assert.That("c".ResolveMarkdownImageUrl(replacements)).IsEqualTo("c");
     }
+
+    [Test]
+    public async System.Threading.Tasks.Task StopsAtFirstRepeatedUrlAfterAnInitialRedirect()
+    {
+        var replacements = new Dictionary<string, string> { ["a"] = "b", ["b"] = "c", ["c"] = "d", ["d"] = "b" };
+        await Assert.That("a".ResolveMarkdownImageUrl(replacements)).IsEqualTo("b");
+    }
 }
